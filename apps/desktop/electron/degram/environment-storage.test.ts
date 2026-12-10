@@ -8,13 +8,14 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { descriptorForDgTarget } from './dg-target-config'
 import {
   claimLegacyPartitionOwnership,
+  createFileStorageIo,
+  type EnvironmentStorageDeps,
   legacyOriginForAdoption,
   markLegacyPartitionAdopted,
   partitionForTarget,
   persistDgTargetSettings,
   readLegacyPartitionOwnership,
-  selectedTargetState,
-  type EnvironmentStorageDeps
+  selectedTargetState
 } from './environment-storage'
 
 const roots: string[] = []
@@ -57,6 +58,7 @@ describe('environment target storage', () => {
       revitMcpDir: 'C:\\adapter',
       dgOrigin: 'http://localhost:8080'
     })
+
     const developer = descriptorForDgTarget('developer', 'http://localhost:8080')
     const demo = descriptorForDgTarget('demo', 'https://dg.173-249-46-99.nip.io')
 
@@ -88,12 +90,14 @@ describe('environment target storage', () => {
 
   it('does not replace the source file when an atomic write fails', () => {
     const { deps, config } = temporaryStorage({ sentinel: 'original' })
+
     const failed: EnvironmentStorageDeps = {
       ...deps,
       writeFile: (): void => {
         throw new Error('disk full')
       }
     }
+
     const developer = descriptorForDgTarget('developer', 'http://localhost:8080')
     const demo = descriptorForDgTarget('demo', 'https://dg.173-249-46-99.nip.io')
 
@@ -165,5 +169,113 @@ describe('environment target storage', () => {
     const selected = descriptorForDgTarget('demo', 'https://dg.173-249-46-99.nip.io')
 
     assert.deepEqual(selectedTargetState(selected), { selected, effectiveRuntime: null })
+  })
+})
+
+describe('createFileStorageIo (first launch, antivirus locks)', () => {
+  function firstLaunchHome(): { home: string; deps: EnvironmentStorageDeps } {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'degram-file-io-'))
+    roots.push(root)
+    const home = path.join(root, 'DeGram', 'home')
+    let counter = 0
+    const io = createFileStorageIo(fs, { uuid: () => `t${(counter += 1)}` })
+
+    return {
+      home,
+      deps: { configFile: path.join(home, 'degram.json'), journalFile: path.join(home, 'dg-environment-ownership.json'), ...io }
+    }
+  }
+
+  it('persists the selected target when the DeGram home does not exist yet', () => {
+    const { home, deps } = firstLaunchHome()
+
+    const targets = {
+      developer: descriptorForDgTarget('developer', 'https://10.0.5.4'),
+      demo: descriptorForDgTarget('demo', 'https://dg.example.test')
+    }
+
+    expect(fs.existsSync(home)).toBe(false)
+    persistDgTargetSettings(deps, 'developer', targets)
+
+    const saved = JSON.parse(fs.readFileSync(deps.configFile, 'utf8'))
+    expect(saved.activeDgTarget).toBe('developer')
+    expect(saved.dgTargets.developer.origin).toBe('https://10.0.5.4')
+    expect(fs.readdirSync(home)).toEqual(['degram.json'])
+  })
+
+  it('reads a missing file as absent', () => {
+    const { deps } = firstLaunchHome()
+
+    expect(deps.readFile(deps.configFile)).toBeNull()
+  })
+
+  it('retries a replace refused by a transient lock', () => {
+    const sleeps: number[] = []
+    let refusals = 2
+    const renames: string[] = []
+
+    const io = createFileStorageIo(
+      {
+        readFileSync: () => '{}',
+        writeFileSync: () => undefined,
+        mkdirSync: () => undefined,
+        renameSync: (from, to) => {
+          if (refusals > 0) {
+            refusals -= 1
+            throw Object.assign(new Error('locked'), { code: 'EPERM' })
+          }
+
+          renames.push(`${from}->${to}`)
+        }
+      },
+      { uuid: () => 'u', sleep: ms => sleeps.push(ms), replaceRetryDelayMs: 7 }
+    )
+
+    io.replaceFile('a.tmp', 'a.json')
+
+    expect(renames).toEqual(['a.tmp->a.json'])
+    expect(sleeps).toEqual([7, 7])
+  })
+
+  it('gives up after the last attempt, removes the temporary file and keeps the cause', () => {
+    const removed: string[] = []
+
+    const io = createFileStorageIo(
+      {
+        readFileSync: () => '{}',
+        writeFileSync: () => undefined,
+        mkdirSync: () => undefined,
+        renameSync: () => {
+          throw Object.assign(new Error('locked'), { code: 'EBUSY' })
+        },
+        rmSync: file => {
+          removed.push(file)
+        }
+      },
+      { uuid: () => 'u', sleep: () => undefined, replaceAttempts: 3 }
+    )
+
+    expect(() => io.replaceFile('a.tmp', 'a.json')).toThrow(/locked/)
+    expect(removed).toEqual(['a.tmp'])
+  })
+
+  it('does not retry a permanent failure', () => {
+    let calls = 0
+
+    const io = createFileStorageIo(
+      {
+        readFileSync: () => '{}',
+        writeFileSync: () => undefined,
+        mkdirSync: () => undefined,
+        renameSync: () => {
+          calls += 1
+          throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+        }
+      },
+      { uuid: () => 'u', sleep: () => undefined }
+    )
+
+    expect(() => io.replaceFile('a.tmp', 'a.json')).toThrow(/missing/)
+    expect(calls).toBe(1)
   })
 })

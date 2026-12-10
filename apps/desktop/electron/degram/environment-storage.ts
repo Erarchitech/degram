@@ -32,6 +32,91 @@ export interface EnvironmentStorageDeps {
   platform?: NodeJS.Platform
 }
 
+/** The slice of `node:fs` the settings files need; injected so the behaviour is testable. */
+export interface StorageFileSystem {
+  readFileSync: (file: string, encoding: 'utf8') => string
+  writeFileSync: (file: string, text: string, options: { encoding: 'utf8'; flag: 'wx' }) => void
+  mkdirSync: (directory: string, options: { recursive: true }) => unknown
+  renameSync: (from: string, to: string) => void
+  rmSync?: (file: string, options: { force: true }) => void
+}
+
+export interface FileStorageIoOptions {
+  uuid: () => string
+  platform?: NodeJS.Platform
+  /** Total replace attempts; antivirus scanners briefly lock a freshly written file on Windows. */
+  replaceAttempts?: number
+  replaceRetryDelayMs?: number
+  sleep?: (milliseconds: number) => void
+}
+
+const TRANSIENT_REPLACE_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
+
+function blockingSleep(milliseconds: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
+}
+
+function errorCode(error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException | null)?.code
+}
+
+/**
+ * Real-file IO for the DGMODE settings and the ownership journal. On a first launch the DeGram
+ * home does not exist yet (the agent creates it later), so the directory is created before the
+ * temporary file is written; a replace refused by a transient lock is retried briefly.
+ */
+export function createFileStorageIo(
+  fs: StorageFileSystem,
+  options: FileStorageIoOptions
+): Pick<EnvironmentStorageDeps, 'readFile' | 'writeFile' | 'replaceFile' | 'temporaryFileFor'> {
+  const paths = pathFor(options.platform)
+  const attempts = Math.max(1, options.replaceAttempts ?? 5)
+  const delay = options.replaceRetryDelayMs ?? 100
+  const sleep = options.sleep ?? blockingSleep
+
+  return {
+    readFile: file => {
+      try {
+        return fs.readFileSync(file, 'utf8')
+      } catch (error) {
+        if (errorCode(error) === 'ENOENT') {
+          return null
+        }
+
+        throw error
+      }
+    },
+    writeFile: (file, text) => {
+      fs.mkdirSync(paths.dirname(file), { recursive: true })
+      fs.writeFileSync(file, text, { encoding: 'utf8', flag: 'wx' })
+    },
+    replaceFile: (temporaryFile, destinationFile) => {
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          fs.renameSync(temporaryFile, destinationFile)
+
+          return
+        } catch (error) {
+          if (attempt < attempts && TRANSIENT_REPLACE_CODES.has(errorCode(error) ?? '')) {
+            sleep(delay)
+
+            continue
+          }
+
+          try {
+            fs.rmSync?.(temporaryFile, { force: true })
+          } catch {
+            // The original error is the one worth reporting.
+          }
+
+          throw error
+        }
+      }
+    },
+    temporaryFileFor: file => `${file}.${options.uuid()}.tmp`
+  }
+}
+
 export interface DgTargetSettings {
   schemaVersion: 2
   dgTargetsRevision: typeof DG_TARGETS_REVISION

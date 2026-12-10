@@ -219,7 +219,7 @@ import { resolveDesktopHermesHome, resolveDesktopUserData } from './data-paths'
 import { connectorConfirmation, createConnectorInstaller } from './degram/connector-install'
 import { degramBackendEnv, readDegramJson } from './degram/dg-config'
 import { configuredDgTargets, resolveDgTarget, type ResolvedDgTarget } from './degram/dg-target-config'
-import { claimLegacyPartitionOwnership, legacyOriginForAdoption, partitionForTarget, persistDgTargetSettings } from './degram/environment-storage'
+import { claimLegacyPartitionOwnership, createFileStorageIo, legacyOriginForAdoption, partitionForTarget, persistDgTargetSettings } from './degram/environment-storage'
 import { createNetPartitionFetch } from './degram/dg-session'
 import { DEGRAM_CHANNELS } from './degram/channels'
 import { createGatewayRpc } from './degram/gateway-rpc'
@@ -15259,6 +15259,8 @@ function ensureDegramWiring(): DegramEnvironmentWiring | null {
   }
 
   const degramHome: string = DEGRAM_PATHS.home
+  // Creates the DeGram home on a first launch and retries a replace an antivirus briefly locks.
+  const storageIo = createFileStorageIo(fs, { uuid: () => crypto.randomUUID() })
   let target: ResolvedDgTarget
   const configurationFailed = (error: unknown): null => {
     rememberLog(`[degram] ${error instanceof Error ? error.message : 'invalid DG configuration'}`)
@@ -15289,18 +15291,7 @@ function ensureDegramWiring(): DegramEnvironmentWiring | null {
       const journalFile = path.join(degramHome, 'dg-environment-ownership.json')
       const provenOrigin = legacyOriginForAdoption(target.origin, process.env.DEGRAM_DG_ORIGIN)
       if (provenOrigin) {
-        claimLegacyPartitionOwnership({
-          configFile, journalFile,
-          readFile: file => {
-            try { return fs.readFileSync(file, 'utf8') } catch (error) {
-              if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-              throw error
-            }
-          },
-          writeFile: (file, text) => { fs.writeFileSync(file, text, { encoding: 'utf8', flag: 'wx' }) },
-          replaceFile: (temporary, destination) => fs.renameSync(temporary, destination),
-          temporaryFileFor: file => `${file}.${crypto.randomUUID()}.tmp`
-        }, provenOrigin)
+        claimLegacyPartitionOwnership({ configFile, journalFile, ...storageIo }, provenOrigin)
       }
     }
   } catch (error) {
@@ -15310,15 +15301,7 @@ function ensureDegramWiring(): DegramEnvironmentWiring | null {
   const storage = {
     configFile: path.join(degramHome, 'degram.json'),
     journalFile: path.join(degramHome, 'dg-environment-ownership.json'),
-    readFile: (file: string): string | null => {
-      try { return fs.readFileSync(file, 'utf8') } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-        throw error
-      }
-    },
-    writeFile: (file: string, text: string): void => { fs.writeFileSync(file, text, { encoding: 'utf8', flag: 'wx' }) },
-    replaceFile: (temporary: string, destination: string): void => fs.renameSync(temporary, destination),
-    temporaryFileFor: (file: string): string => `${file}.${crypto.randomUUID()}.tmp`
+    ...storageIo
   }
   let targets: ReturnType<typeof configuredDgTargets>
   try {
@@ -15357,7 +15340,17 @@ function ensureDegramWiring(): DegramEnvironmentWiring | null {
     targets,
     selected: targets[target.mode],
     overrideActive: target.overrideActive,
-    persist: mode => { if (!target.overrideActive) persistDgTargetSettings(storage, mode, targets) },
+    persist: mode => {
+      if (target.overrideActive) return
+      try {
+        persistDgTargetSettings(storage, mode, targets)
+      } catch (error) {
+        // The switch reports only PERSIST_FAILED; keep the cause for support.
+        const code = (error as NodeJS.ErrnoException | null)?.code
+        rememberLog(`[degram] saving the DG target failed${code ? ` (${code})` : ''}: ${error instanceof Error ? error.message : String(error)}`)
+        throw error
+      }
+    },
     ipcMain,
     createDeps: descriptor => {
       const origin = descriptor.origin
