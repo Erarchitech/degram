@@ -67,6 +67,7 @@ describe('environment target storage', () => {
       revitPython: 'C:\\adapter\\python.exe',
       revitMcpDir: 'C:\\adapter',
       schemaVersion: 2,
+      dgTargetsRevision: 2,
       activeDgTarget: 'demo',
       dgTargets: {
         developer: { origin: 'http://localhost:8080' },
@@ -135,10 +136,29 @@ describe('environment target storage', () => {
     expect(partitionForTarget(deps, demo)).not.toBe('persist:degram-dg')
   })
 
-  it('adopts a missing legacy setting only for localhost and blocks conflicting explicit input', () => {
-    expect(legacyOriginForAdoption(undefined)).toBe('http://localhost:8080')
+  it('adopts the legacy partition only for a loopback Developer origin and blocks conflicting explicit input', () => {
+    expect(legacyOriginForAdoption('http://localhost:8080')).toBe('http://localhost:8080')
     expect(() => legacyOriginForAdoption('http://localhost:8080', 'http://127.0.0.1:8080')).toThrow(/conflicts/i)
-    expect(() => legacyOriginForAdoption('https://dg.173-249-46-99.nip.io')).toThrow(/Developer target/i)
+    // The default Developer target is the remote Генпро stand: it never inherits the legacy partition.
+    expect(legacyOriginForAdoption(undefined)).toBeNull()
+    expect(legacyOriginForAdoption('https://10.0.5.4')).toBeNull()
+    expect(() => legacyOriginForAdoption('http://dg.173-249-46-99.nip.io')).toThrow(/Developer target/i)
+  })
+
+  it('never records a remote origin as owner of the legacy partition', () => {
+    const { deps, journal } = temporaryStorage()
+
+    expect(() => claimLegacyPartitionOwnership(deps, 'https://10.0.5.4')).toThrow(/loopback/i)
+    expect(fs.existsSync(journal)).toBe(false)
+  })
+
+  it('gives the remote Developer stand its own partition while localhost keeps the legacy one', () => {
+    const { deps } = temporaryStorage()
+    claimLegacyPartitionOwnership(deps, 'http://localhost:8080')
+    const genpro = descriptorForDgTarget('developer', 'https://10.0.5.4')
+
+    expect(partitionForTarget(deps, genpro)).toBe(genpro.partition)
+    expect(partitionForTarget(deps, genpro)).not.toBe('persist:degram-dg')
   })
 
   it('keeps selected intent separate from a runtime that has not been created', () => {

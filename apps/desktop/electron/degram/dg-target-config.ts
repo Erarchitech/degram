@@ -8,7 +8,12 @@ import { createHash } from 'node:crypto'
 
 import { DgConfigError, normalizeDgOrigin, readDegramJson, type DgConfigDeps, type DegramJson } from './dg-config'
 
-export const DEFAULT_DEVELOPER_DG_ORIGIN = 'http://localhost:8080'
+// Quick 261210-hbl: Developer Mode targets the Генпро LAN stand (Caddy internal CA, trust its root in the
+// OS store). The local compose stack remains a reserve: set dgTargets.developer.origin back to it.
+export const DEFAULT_DEVELOPER_DG_ORIGIN = 'https://10.0.5.4'
+export const RESERVE_DEVELOPER_DG_ORIGIN = 'http://localhost:8080'
+/** degram.json files written before this revision stored localhost as the Developer default. */
+export const DG_TARGETS_REVISION = 2
 export const DEFAULT_DEMO_DG_ORIGIN = 'https://dg.173-249-46-99.nip.io'
 export const DG_ENVIRONMENT_ID_VERSION = 'dg-env-v1'
 
@@ -48,6 +53,10 @@ function isLoopbackHost(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
 }
 
+export function isLoopbackDgOrigin(origin: string): boolean {
+  return isLoopbackHost(new URL(origin).hostname)
+}
+
 /** Apply the target-mode trust boundary to an already-normalized origin. */
 export function validateDgTargetOrigin(mode: DgTargetMode, raw: unknown): string {
   const origin: string | null = normalizeDgOrigin(raw)
@@ -58,10 +67,10 @@ export function validateDgTargetOrigin(mode: DgTargetMode, raw: unknown): string
 
   const url = new URL(origin)
 
-  if (mode === 'developer' && !isLoopbackHost(url.hostname)) {
+  if (mode === 'developer' && !isLoopbackHost(url.hostname) && url.protocol !== 'https:') {
     throw new DgConfigError(
       'DG_ORIGIN_INVALID',
-      'Developer target must use localhost, 127.0.0.1 or [::1]; remove the target or choose Demo for an HTTPS stand.'
+      'Developer target must use HTTPS, or localhost, 127.0.0.1 or [::1]; remote HTTP is never a permitted DeGram target.'
     )
   }
 
@@ -107,7 +116,7 @@ export function descriptorForDgTarget(mode: DgTargetMode, origin: unknown): DgTa
   return { mode, origin: canonicalOrigin, environmentId, partition: partitionForEnvironment(environmentId) }
 }
 
-function configuredOrigin(mode: DgTargetMode, configured: unknown): string {
+function configuredOrigin(mode: DgTargetMode, configured: unknown, revision: unknown): string {
   const fallback = mode === 'developer' ? DEFAULT_DEVELOPER_DG_ORIGIN : DEFAULT_DEMO_DG_ORIGIN
 
   if (configured === undefined) {
@@ -118,11 +127,23 @@ function configuredOrigin(mode: DgTargetMode, configured: unknown): string {
     throw new DgConfigError('DG_CONFIG_INVALID', `degram.json dgTargets.${mode} must be an object with an origin string.`)
   }
 
+  // Before DG_TARGETS_REVISION every switch persisted the old localhost default; read it as the new
+  // default once. A file written at this revision keeps an explicit localhost (the reserve target).
+  if (
+    mode === 'developer' &&
+    revision !== DG_TARGETS_REVISION &&
+    normalizeDgOrigin(configured.origin) === RESERVE_DEVELOPER_DG_ORIGIN
+  ) {
+    return fallback
+  }
+
   return configured.origin
 }
 
 /** Validate the v2 descriptor map while allowing either target to retain its safe default. */
-export function configuredDgTargets(config: Pick<DegramJson, 'dgTargets'>): Record<DgTargetMode, DgTargetDescriptor> {
+export function configuredDgTargets(
+  config: Pick<DegramJson, 'dgTargets' | 'dgTargetsRevision'>
+): Record<DgTargetMode, DgTargetDescriptor> {
   const rawTargets: unknown = config.dgTargets
 
   if (rawTargets !== undefined && !isRecord(rawTargets)) {
@@ -132,8 +153,8 @@ export function configuredDgTargets(config: Pick<DegramJson, 'dgTargets'>): Reco
   const targets: TargetOriginRecord = (rawTargets ?? {}) as TargetOriginRecord
 
   return {
-    developer: descriptorForDgTarget('developer', configuredOrigin('developer', targets.developer)),
-    demo: descriptorForDgTarget('demo', configuredOrigin('demo', targets.demo))
+    developer: descriptorForDgTarget('developer', configuredOrigin('developer', targets.developer, config.dgTargetsRevision)),
+    demo: descriptorForDgTarget('demo', configuredOrigin('demo', targets.demo, config.dgTargetsRevision))
   }
 }
 

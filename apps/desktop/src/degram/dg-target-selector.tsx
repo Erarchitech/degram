@@ -66,7 +66,13 @@ export function DgTargetSelector({ working = false }: { working?: boolean } = {}
       const result = await (mode ? bridge.selectTarget({ ...stamp, mode }) : bridge.retryTarget(stamp))
 
       if (isCurrentEnvironment(stamp) && !result.ok) {
-        setRefusal(result.code === 'BUSY' || result.code === 'QUIESCE_FAILED' ? copy.busy : copy.failed)
+        setRefusal(
+          result.code === 'BUSY' || result.code === 'QUIESCE_FAILED'
+            ? copy.busy
+            : result.code === 'UNREACHABLE'
+              ? copy.unavailable(mode ?? environment.selected.mode)
+              : copy.failed
+        )
       }
     } catch {
       if (isCurrentEnvironment(stamp)) {
@@ -119,11 +125,13 @@ export function DgTargetSelector({ working = false }: { working?: boolean } = {}
             : environment.status === 'switching'
               ? copy.switching
               : (refusal ??
-                (environment.error
-                  ? `${copy.failed} (${environment.error})`
-                  : !isEnvironmentReady(environment)
-                    ? copy.failed
-                    : ''))}
+                (environment.error === 'UNREACHABLE' && selected
+                  ? copy.unavailable(selected.mode)
+                  : environment.error
+                    ? `${copy.failed} (${environment.error})`
+                    : !isEnvironmentReady(environment)
+                      ? copy.failed
+                      : ''))}
         {environment?.override && <span>{copy.locked}</span>}
       </div>
       {selected && environment?.status === 'error' && (

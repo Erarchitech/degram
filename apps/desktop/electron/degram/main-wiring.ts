@@ -6,7 +6,7 @@
 // it mounts the DG view into it, sends state to it, and accepts IPC only from its renderer.
 
 import { DEGRAM_CHANNELS } from './channels'
-import { createEnvironmentController, type EnvironmentController, type EnvironmentRuntimeDescriptor, type EnvironmentState } from './environment-controller'
+import { createEnvironmentController, DgTargetUnreachableError, type EnvironmentController, type EnvironmentRuntimeDescriptor, type EnvironmentState } from './environment-controller'
 import type { DgTargetDescriptor, DgTargetMode } from './dg-target-config'
 import type { DgBounds, DgLocale, DgMode, DgTheme } from './dg-view'
 import type { DegramTrayLabels } from './ipc'
@@ -142,7 +142,7 @@ export function createDegramEnvironmentWiring(deps: {
           if (theme && theme !== replayed.theme) await wiring.runtime.setTheme(theme)
           if (viewMode && viewMode !== replayed.viewMode) await wiring.runtime.setDgMode(viewMode)
           if (trayLabels && trayLabels !== replayed.trayLabels) wiring.runtime.setTrayLabels(trayLabels)
-          if (!wiring.runtime.getState().dg.reachable) throw new Error('DG unavailable')
+          if (!wiring.runtime.getState().dg.reachable) throw new DgTargetUnreachableError()
         }
       }
     }

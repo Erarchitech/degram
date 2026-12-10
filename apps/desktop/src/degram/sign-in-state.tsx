@@ -46,9 +46,12 @@ export function DgConnecting({ label, className }: { label: string; className?: 
 /** The DG-unreachable ErrorState: the contract copy as the body, one recovery action. No invented title. */
 export function DgUnreachable({ action, actionLabel }: { action: () => void; actionLabel: string }) {
   const { t } = useI18n()
+  const mode = useDegram().environment?.selected?.mode
+  // Quick 261210-hbl: name the Demo/Dev mode this PC's network cannot reach, nothing more.
+  const description = mode ? t.degram.target.unavailable(mode) : t.degram.errors.dgUnreachable
 
   return (
-    <ErrorState description={t.degram.errors.dgUnreachable} title={null}>
+    <ErrorState description={description} title={null}>
       <Button onClick={action} variant="secondary">
         {actionLabel}
       </Button>

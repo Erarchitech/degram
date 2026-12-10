@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
-import { DgConfigError, type DgConfigDeps } from './dg-config'
+import { type DgConfigDeps, DgConfigError } from './dg-config'
 import {
+  configuredDgTargets,
   DEFAULT_DEMO_DG_ORIGIN,
   DEFAULT_DEVELOPER_DG_ORIGIN,
   descriptorForDgTarget,
+  DG_TARGETS_REVISION,
   environmentIdForOrigin,
   partitionForEnvironment,
+  RESERVE_DEVELOPER_DG_ORIGIN,
   resolveDgTarget,
   validateDgTargetOrigin
 } from './dg-target-config'
@@ -32,6 +35,7 @@ describe('DGMODE target validation', () => {
     ['developer', 'http://localhost:8080/', 'http://localhost:8080'],
     ['developer', 'https://127.0.0.1:9443', 'https://127.0.0.1:9443'],
     ['developer', 'http://[::1]:8080', 'http://[::1]:8080'],
+    ['developer', 'https://10.0.5.4/', 'https://10.0.5.4'],
     ['demo', 'HTTPS://DG.173-249-46-99.NIP.IO:443/', DEFAULT_DEMO_DG_ORIGIN]
   ] as const)('accepts %s target %s', (mode, origin, expected) => {
     expect(validateDgTargetOrigin(mode, origin)).toBe(expected)
@@ -41,7 +45,8 @@ describe('DGMODE target validation', () => {
     ['developer', 'http://localhost.example.test:8080'],
     ['developer', 'http://127.0.0.10:8080'],
     ['developer', 'http://[::1evil]:8080'],
-    ['developer', 'https://dg.example.test'],
+    ['developer', 'http://dg.example.test'],
+    ['developer', 'http://10.0.5.4'],
     ['demo', 'http://dg.173-249-46-99.nip.io'],
     ['demo', 'https://dg.example.test/app'],
     ['demo', 'https://user:secret@dg.example.test']
@@ -83,7 +88,9 @@ describe('resolveDgTarget', () => {
     }
   }
 
-  it('defaults a missing legacy configuration to the Developer target', () => {
+  it('defaults a missing legacy configuration to the Developer target (Генпро stand)', () => {
+    expect(DEFAULT_DEVELOPER_DG_ORIGIN).toBe('https://10.0.5.4')
+
     expect(resolveDgTarget(deps(undefined))).toMatchObject({
       mode: 'developer',
       origin: DEFAULT_DEVELOPER_DG_ORIGIN,
@@ -101,6 +108,35 @@ describe('resolveDgTarget', () => {
       source: 'file',
       overrideActive: false
     })
+  })
+
+  it('reads a pre-revision persisted localhost Developer origin as the Генпро default', () => {
+    const preRevision = {
+      ...configured,
+      activeDgTarget: 'developer',
+      dgTargets: { ...configured.dgTargets, developer: { origin: RESERVE_DEVELOPER_DG_ORIGIN } }
+    }
+
+    expect(configuredDgTargets(preRevision).developer.origin).toBe(DEFAULT_DEVELOPER_DG_ORIGIN)
+    expect(resolveDgTarget(deps(preRevision))).toMatchObject({
+      mode: 'developer',
+      origin: DEFAULT_DEVELOPER_DG_ORIGIN,
+      source: 'file'
+    })
+  })
+
+  it('keeps localhost as an explicit reserve once the file carries the current revision', () => {
+    const reserve = {
+      ...configured,
+      activeDgTarget: 'developer',
+      dgTargetsRevision: DG_TARGETS_REVISION,
+      dgTargets: { ...configured.dgTargets, developer: { origin: RESERVE_DEVELOPER_DG_ORIGIN } }
+    }
+
+    expect(resolveDgTarget(deps(reserve))).toMatchObject({ mode: 'developer', origin: RESERVE_DEVELOPER_DG_ORIGIN })
+    expect(
+      configuredDgTargets({ dgTargets: { developer: { origin: 'http://127.0.0.1:8080' } } }).developer.origin
+    ).toBe('http://127.0.0.1:8080')
   })
 
   it('maps a legacy loopback setting to Developer and HTTPS remote setting to Demo', () => {

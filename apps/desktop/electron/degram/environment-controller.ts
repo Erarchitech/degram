@@ -17,7 +17,16 @@ export type EnvironmentErrorCode =
   | 'QUIESCE_FAILED'
   | 'TEARDOWN_FAILED'
   | 'START_FAILED'
+  | 'UNREACHABLE'
   | 'SWITCH_IN_PROGRESS'
+
+/** A runtime start that failed only because the target's DG cannot be reached from this PC/network. */
+export class DgTargetUnreachableError extends Error {
+  constructor() {
+    super('DG target unreachable')
+    this.name = 'DgTargetUnreachableError'
+  }
+}
 
 export interface EnvironmentState {
   selected: DgTargetDescriptor
@@ -275,7 +284,8 @@ export function createEnvironmentController(deps: EnvironmentControllerDeps): En
         setState({ status: 'error', error: 'START_FAILED', effectiveRuntime: null })
         return result('START_FAILED')
       }
-    } catch {
+    } catch (error) {
+      const unreachable = error instanceof DgTargetUnreachableError
       if (nextRuntime) {
         try {
           await nextRuntime.closeForEnvironmentSwitch()
@@ -286,8 +296,9 @@ export function createEnvironmentController(deps: EnvironmentControllerDeps): En
       }
       runtime = null
       switching = false
-      setState({ status: 'error', error: blockedRuntime ? 'TEARDOWN_FAILED' : 'START_FAILED', effectiveRuntime: null })
-      return result(blockedRuntime ? 'TEARDOWN_FAILED' : 'START_FAILED')
+      const failure: EnvironmentErrorCode = blockedRuntime ? 'TEARDOWN_FAILED' : unreachable ? 'UNREACHABLE' : 'START_FAILED'
+      setState({ status: 'error', error: failure, effectiveRuntime: null })
+      return result(failure)
     }
 
     switching = false

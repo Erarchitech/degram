@@ -47,7 +47,7 @@ interface TitledCopy {
 export interface DegramCopy {
   /** The product wordmark. Brand text, identical in every locale. */
   brand: string
-  target: { label: string; selected: string; effective: string; none: string; connecting: string; switching: string; busy: string; locked: string; failed: string; config: string; retry: string }
+  target: { label: string; selected: string; effective: string; none: string; connecting: string; switching: string; busy: string; locked: string; failed: string; config: string; retry: string; unavailable: (mode: 'developer' | 'demo') => string }
   /** The DeGram sidebar rows (D-42, DG D-111): exactly these eight, in this order. */
   /** The sidebar's one control: the DeGram mark that brings back the DG page's main menu (owner redesign 2026-11-02). */
   nav: {
@@ -335,7 +335,7 @@ export interface DegramCopy {
 }
 
 export const degramEn: DegramCopy = {
-  target: { label: 'DG environment', selected: 'Selected', effective: 'Effective origin', none: 'No active environment', connecting: 'Reading DG environment…', switching: 'Switching environment…', busy: 'Finish or Stop the current operation, then retry', locked: 'A launch override locks this target. Remove it and restart DeGram', failed: 'Target switch failed. Retry explicitly; no fallback was started.', config: 'Invalid target configuration. Repair it and restart DeGram.', retry: 'Retry target' },
+  target: { label: 'DG environment', selected: 'Selected', effective: 'Effective origin', none: 'No active environment', connecting: 'Reading DG environment…', switching: 'Switching environment…', busy: 'Finish or Stop the current operation, then retry', locked: 'A launch override locks this target. Remove it and restart DeGram', failed: 'Target switch failed. Retry explicitly; no fallback was started.', config: 'Invalid target configuration. Repair it and restart DeGram.', retry: 'Retry target', unavailable: mode => `${mode === 'demo' ? 'Demo' : 'Dev'} mode is not available on the current network` },
   brand: 'DeGram',
   nav: {
     dg: 'DG',
@@ -683,7 +683,7 @@ export const degramEn: DegramCopy = {
 }
 
 export const degramRu: DegramCopy = {
-  target: { label: 'Среда DG', selected: 'Выбрано', effective: 'Активный адрес', none: 'Нет активной среды', connecting: 'Проверка среды DG…', switching: 'Переключение среды…', busy: 'Завершите или остановите текущую операцию и повторите выбор', locked: 'Адрес задан при запуске. Уберите переопределение и перезапустите DeGram', failed: 'Переключение не удалось. Повторите явно; другая среда не запущена.', config: 'Ошибка конфигурации среды. Исправьте её и перезапустите DeGram.', retry: 'Повторить подключение к среде' },
+  target: { label: 'Среда DG', selected: 'Выбрано', effective: 'Активный адрес', none: 'Нет активной среды', connecting: 'Проверка среды DG…', switching: 'Переключение среды…', busy: 'Завершите или остановите текущую операцию и повторите выбор', locked: 'Адрес задан при запуске. Уберите переопределение и перезапустите DeGram', failed: 'Переключение не удалось. Повторите явно; другая среда не запущена.', config: 'Ошибка конфигурации среды. Исправьте её и перезапустите DeGram.', retry: 'Повторить подключение к среде', unavailable: mode => `Режим ${mode === 'demo' ? 'Demo' : 'Dev'} недоступен в текущей сети` },
   brand: 'DeGram',
   nav: {
     dg: 'DG',

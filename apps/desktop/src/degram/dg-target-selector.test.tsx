@@ -7,6 +7,8 @@ import { stubMenuDomApis } from '@/test/jsdom'
 import type { EnvironmentState } from '../../electron/degram/environment-controller'
 
 import { DgTargetSelector } from './dg-target-selector'
+import { degramEn, degramRu } from './i18n'
+import { DgUnreachable } from './sign-in-state'
 import { install, makeState } from './test-harness'
 import { $degram, resetDegramStore } from './use-degram-state'
 
@@ -157,4 +159,50 @@ it('does not present a mismatched selected/effective descriptor as a working run
 it('renders no target selector in the stock variant', () => {
   render(<DgTargetSelector />)
   expect(screen.queryByRole('combobox')).toBeNull()
+})
+
+it('names only the unreachable mode, in the interface language, without an error code', async () => {
+  const h = install(makeState())
+  await Promise.resolve()
+  $degram.set({
+    ...$degram.get(),
+    environment: { ...ready, status: 'error', effectiveRuntime: null, error: 'UNREACHABLE' }
+  })
+  render(<DgTargetSelector />)
+
+  expect(screen.getByRole('status').textContent).toBe('Dev mode is not available on the current network')
+  expect(screen.getByRole('status').textContent).not.toContain('UNREACHABLE')
+  expect(screen.getByRole('button', { name: 'Retry target' })).toBeTruthy()
+  h.stop()
+})
+
+it('reports a refused switch to an unreachable stand with the requested mode', async () => {
+  const h = install(makeState())
+  await Promise.resolve()
+  $degram.set({ ...$degram.get(), environment: ready })
+  vi.mocked(h.bridge.selectTarget).mockResolvedValue({ ok: false, code: 'UNREACHABLE', state: ready })
+  render(<DgTargetSelector />)
+  const control = screen.getByRole('combobox', { name: 'DG environment' })
+  fireEvent.keyDown(control, { key: 'ArrowDown' })
+  fireEvent.click(await screen.findByRole('option', { name: 'Demo Mode' }))
+
+  expect(await screen.findByText('Demo mode is not available on the current network')).toBeTruthy()
+  h.stop()
+})
+
+it('shows the unreachable mode in the DG view instead of network/VPN advice', async () => {
+  const h = install(makeState())
+  await Promise.resolve()
+  $degram.set({ ...$degram.get(), environment: ready })
+  render(<DgUnreachable action={() => undefined} actionLabel="Retry" />)
+
+  expect(screen.getByText('Dev mode is not available on the current network')).toBeTruthy()
+  expect(screen.queryByText(/VPN/)).toBeNull()
+  h.stop()
+})
+
+it('has the Russian wording for both modes', () => {
+  expect(degramRu.target.unavailable('developer')).toBe('Режим Dev недоступен в текущей сети')
+  expect(degramRu.target.unavailable('demo')).toBe('Режим Demo недоступен в текущей сети')
+  expect(degramEn.target.unavailable('demo')).toBe('Demo mode is not available on the current network')
 })

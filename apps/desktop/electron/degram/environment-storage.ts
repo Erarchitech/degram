@@ -5,16 +5,18 @@
 
 import path from 'node:path'
 
+import { DgConfigError, normalizeDgOrigin } from './dg-config'
 import {
   DEFAULT_DEMO_DG_ORIGIN,
   DEFAULT_DEVELOPER_DG_ORIGIN,
   descriptorForDgTarget,
-  partitionForEnvironment,
+  DG_TARGETS_REVISION,
   type DgTargetDescriptor,
   type DgTargetMode,
+  isLoopbackDgOrigin,
+  partitionForEnvironment,
   validateDgTargetOrigin
 } from './dg-target-config'
-import { DgConfigError, normalizeDgOrigin } from './dg-config'
 
 export const ENVIRONMENT_SETTINGS_SCHEMA_VERSION = 2
 export const LEGACY_PARTITION_JOURNAL_VERSION = 1
@@ -32,6 +34,7 @@ export interface EnvironmentStorageDeps {
 
 export interface DgTargetSettings {
   schemaVersion: 2
+  dgTargetsRevision: typeof DG_TARGETS_REVISION
   activeDgTarget: DgTargetMode
   dgTargets: Record<DgTargetMode, { origin: string }>
 }
@@ -123,6 +126,7 @@ export function persistDgTargetSettings(
   const next = updateJsonAtomically(deps, deps.configFile, current => ({
     ...current,
     schemaVersion: ENVIRONMENT_SETTINGS_SCHEMA_VERSION,
+    dgTargetsRevision: DG_TARGETS_REVISION,
     activeDgTarget,
     dgTargets: {
       developer: { origin: targets.developer.origin },
@@ -131,6 +135,17 @@ export function persistDgTargetSettings(
   }))
 
   return next as unknown as DgTargetSettings
+}
+
+/** The legacy shared partition only ever belonged to the local compose stack. */
+function loopbackOwnerOrigin(raw: unknown): string {
+  const origin = validateDgTargetOrigin('developer', raw)
+
+  if (!isLoopbackDgOrigin(origin)) {
+    throw new DgConfigError('DG_ORIGIN_INVALID', `The legacy ${LEGACY_DG_PARTITION} partition can only belong to a loopback origin.`)
+  }
+
+  return origin
 }
 
 function parseOwnership(raw: Record<string, unknown>, file: string): LegacyPartitionOwnership {
@@ -143,7 +158,7 @@ function parseOwnership(raw: Record<string, unknown>, file: string): LegacyParti
     throw new DgConfigError('DG_CONFIG_INVALID', `${file} has an invalid legacy partition ownership record.`)
   }
 
-  const origin = validateDgTargetOrigin('developer', raw.origin)
+  const origin = loopbackOwnerOrigin(raw.origin)
 
   return { version: LEGACY_PARTITION_JOURNAL_VERSION, origin, partition: LEGACY_DG_PARTITION, stage: raw.stage }
 }
@@ -174,7 +189,7 @@ export function claimLegacyPartitionOwnership(
   deps: EnvironmentStorageDeps,
   origin: string
 ): LegacyPartitionOwnership {
-  const canonical = validateDgTargetOrigin('developer', origin)
+  const canonical = loopbackOwnerOrigin(origin)
   const existing = readLegacyPartitionOwnership(deps)
 
   if (existing) {
@@ -239,6 +254,12 @@ export function legacyOriginForAdoption(
   }
 
   const developer = descriptorForDgTarget('developer', configured)
+
+  // A remote Developer stand gets an origin-derived partition; only loopback inherits the old one.
+  if (!isLoopbackDgOrigin(developer.origin)) {
+    return null
+  }
+
   const override = explicitOrigin === undefined ? null : normalizeDgOrigin(explicitOrigin)
 
   if (explicitOrigin !== undefined && !override) {

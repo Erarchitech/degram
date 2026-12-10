@@ -50,6 +50,8 @@ export interface DegramJson {
   schemaVersion?: unknown
   activeDgTarget?: unknown
   dgTargets?: unknown
+  /** Target-default revision (quick 261210-hbl); absent means the pre-Генпро localhost default. */
+  dgTargetsRevision?: unknown
   /** Interpreter that carries the Revit adapter's `mcp` 1.x (NOT the gateway interpreter). */
   revitPython?: string
   revitMcpDir?: string
@@ -115,6 +117,7 @@ export function readDegramJson(deps: Pick<DgConfigDeps, 'home' | 'readFile' | 'p
     schemaVersion: record.schemaVersion,
     activeDgTarget: record.activeDgTarget,
     dgTargets: record.dgTargets,
+    dgTargetsRevision: record.dgTargetsRevision,
     revitPython: str(record.revitPython),
     revitMcpDir: str(record.revitMcpDir)
   }

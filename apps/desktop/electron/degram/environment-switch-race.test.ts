@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { descriptorForDgTarget } from './dg-target-config'
-import { createEnvironmentController, type TargetRuntime } from './environment-controller'
+import { createEnvironmentController, DgTargetUnreachableError, type TargetRuntime } from './environment-controller'
 
 const developer = descriptorForDgTarget('developer', 'http://localhost:8080')
 const demo = descriptorForDgTarget('demo', 'https://dg.example.test')
@@ -68,5 +68,21 @@ describe('DGMODE switch races', () => {
     await expect(controller.retrySelectedTarget()).resolves.toMatchObject({ ok: true })
     expect(controller.getState()).toMatchObject({ selected: demo, effectiveRuntime: demo, status: 'ready' })
     expect(recovered.start).toHaveBeenCalledOnce()
+  })
+
+  it('reports an unreachable target as UNREACHABLE, keeps the selection and recovers on explicit retry', async () => {
+    const offNetwork = runtime({ start: async () => { throw new DgTargetUnreachableError() } })
+    const recovered = runtime()
+    let creates = 0
+    const controller = createEnvironmentController({
+      targets: { developer, demo }, selected: demo, initialRuntime: runtime(), persist: async () => undefined,
+      createRuntime: () => ++creates === 1 ? offNetwork : recovered
+    })
+
+    await expect(controller.selectTarget('developer')).resolves.toMatchObject({ ok: false, code: 'UNREACHABLE' })
+    expect(controller.getState()).toMatchObject({ selected: developer, effectiveRuntime: null, status: 'error', error: 'UNREACHABLE' })
+    expect(offNetwork.closeForEnvironmentSwitch).toHaveBeenCalledOnce()
+    await expect(controller.retrySelectedTarget()).resolves.toMatchObject({ ok: true })
+    expect(controller.getState()).toMatchObject({ selected: developer, effectiveRuntime: developer, status: 'ready', error: null })
   })
 })

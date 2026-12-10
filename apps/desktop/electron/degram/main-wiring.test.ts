@@ -248,8 +248,9 @@ describe('environment main composition', () => {
     r.wiring.attachWindow(r.w.window)
     await r.wiring.started()
     r.setUnavailable(true)
-    expect(await r.call(DEGRAM_CHANNELS.selectTarget, { ...r.stamp(), mode: 'demo' })).toMatchObject({ ok: false, code: 'START_FAILED' })
-    expect(r.wiring.controller.getState()).toMatchObject({ selected: r.targets.demo, effectiveRuntime: null, status: 'error' })
+    // Quick 261210-hbl: an unreachable DG is reported as UNREACHABLE, not as a generic start failure.
+    expect(await r.call(DEGRAM_CHANNELS.selectTarget, { ...r.stamp(), mode: 'demo' })).toMatchObject({ ok: false, code: 'UNREACHABLE' })
+    expect(r.wiring.controller.getState()).toMatchObject({ selected: r.targets.demo, effectiveRuntime: null, status: 'error', error: 'UNREACHABLE' })
     expect(r.w.children).toEqual([])
     expect(r.resources.map(item => item.cookies.size)).toEqual([0, 0])
     expect(r.clocks.every(clock => clock.activeIntervals() === 0)).toBe(true)
